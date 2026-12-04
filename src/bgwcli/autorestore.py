@@ -30,6 +30,7 @@ import hashlib
 import json
 import time
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import suppress
 from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 
@@ -472,11 +473,24 @@ class _RunFacts:
 
     resumed: bool = False
     sent: bool = False
+    # A committed run found a reset (or resumed a recovery) and went on to restore.
+    restoring: bool = False
+    # The recovery was dropped after this many consecutive runs that sent nothing.
+    idle_dropped: int | None = None
 
 
 def _call_optional(checkpoint: Any, name: str, *args: Any, **kwargs: Any) -> Any:
     method = getattr(checkpoint, name, None)
     return method(*args, **kwargs) if callable(method) else None
+
+
+def _note(history: Any, name: str, *args: Any, **kwargs: Any) -> None:
+    """Tell the event history (history.py) something. It only remembers it until the caller flushes
+    after the run, and whatever it does can never change the run."""
+    if history is None:
+        return
+    with suppress(Exception):  # the history is a by-product, never a reason to fail
+        getattr(history, name)(*args, **kwargs)
 
 
 def run_autorestore(
@@ -486,14 +500,44 @@ def run_autorestore(
     *,
     checkpoint: Checkpoint | None = None,
     log: Callable[[str], None] = print,
+    history: Any = None,
     **kwargs: Any,
 ) -> AutorestoreResult:
     """Login -> fetch -> diff -> detect; then (commit only) restore passes until converged.
 
     See `_run_autorestore`. On top of one run, an open recovery intent ends on its own: after
     RECOVERY_IDLE_RUN_LIMIT consecutive committed runs that resumed it and sent nothing (and did not
-    converge), it is dropped with a warning; its age limit is checked when a run starts."""
+    converge), it is dropped with a warning; its age limit is checked when a run starts.
+
+    `history` (optional, see history.AutorestoreHistory) is told the System Information page of the
+    first read and, for committed runs only, when a restore starts, how it ends and when a recovery
+    is dropped. It keeps all of that in memory for the caller to flush after the run, except the start
+    of a new recovery, which it writes right before the first change is sent. It never changes the result."""
     facts = _RunFacts()
+    result = _run_with_idle_limit(
+        client_factory, dump, options, facts, checkpoint=checkpoint, log=log, history=history, **kwargs
+    )
+    if facts.restoring:
+        if result.status == "converged":
+            _note(history, "restore_event", "restore-converged", **{"pass": len(result.passes)})
+        else:
+            _note(history, "restore_event", "restore-not-converged", status=result.status, passes=len(result.passes))
+    if facts.idle_dropped is not None:
+        _note(history, "restore_event", "restore-dropped", cause="idle-runs", runs=facts.idle_dropped)
+    return result
+
+
+def _run_with_idle_limit(
+    client_factory: ClientFactory,
+    dump: Snapshot,
+    options: AutorestoreOptions,
+    facts: _RunFacts,
+    *,
+    checkpoint: Checkpoint | None = None,
+    log: Callable[[str], None] = print,
+    **kwargs: Any,
+) -> AutorestoreResult:
+    """One run plus the idle-run accounting of an open recovery (see `run_autorestore`)."""
     result = _run_autorestore(client_factory, dump, options, checkpoint=checkpoint, log=log, run_facts=facts, **kwargs)
     if not (options.commit and facts.resumed and checkpoint is not None):
         return result
@@ -521,6 +565,7 @@ def run_autorestore(
         result.reason = f"{result.reason}; recovery idle-run accounting failed: {exc}"
         log(f"error: {result.reason}")
         return result
+    facts.idle_dropped = idle
     warning = (
         f"recovery dropped: {idle} consecutive runs sent nothing (every remaining step blocked); the remaining "
         "differences are left alone and later runs treat them as ordinary drift; finish by hand with "
@@ -546,6 +591,7 @@ def _run_autorestore(
     relogin: Relogin | None = None,
     monotonic: Callable[[], float] | None = None,
     run_facts: _RunFacts | None = None,
+    history: Any = None,
 ) -> AutorestoreResult:
     """Login -> fetch -> diff -> detect; then (commit only) restore passes until converged.
 
@@ -597,6 +643,9 @@ def _run_autorestore(
         log(f"router-unreachable: {reason}")
         return AutorestoreResult(status="router-unreachable", reason=reason)
 
+    # The firmware version and uptime for the event history come from the page just read as dump
+    # metadata; a selection that leaves it out reads no extra page.
+    _note(history, "observe", parsed.get("sysinfo"))
     diff = snapshot(parsed)
     detected, reason = detect_factory_reset(
         diff, dump, on_any_diff=options.on_any_diff, pages=options.pages, used_fallback_code=used_fallback
@@ -626,6 +675,7 @@ def _run_autorestore(
                 )
                 if options.commit:
                     checkpoint.finish()  # type: ignore[union-attr]
+                    _note(history, "restore_event", "restore-dropped", cause="age", hours=int(age // 3600))
                 else:
                     expired = expired.replace("recovery dropped:", "recovery would be dropped:", 1)
                 warnings.append(expired)
@@ -676,6 +726,13 @@ def _run_autorestore(
     if not detected:
         log(f"no-reset: {reason}")
         return result
+    if options.commit:
+        run_facts.restoring = True
+        if not recovering:
+            _note(history, "restore_event", "restore-started", **{
+                label: f"{signature.missing[label]}/{signature.totals[label]}"
+                for label in ("services", "forwards", "reservations", "forms")
+            })
 
     def checkpoint_action(
         action: str, *, secondary: str | None = None, scope: Mapping[str, Any] | None = None
@@ -725,6 +782,11 @@ def _run_autorestore(
                 # No mutation was attempted, so remove only this invocation's new intent.
                 checkpoint_action("finish", secondary="unused intent cleanup")
             return False
+        if not recovering:
+            # The start of a new recovery is made durable where its intent is: before the first write
+            # (a Clear or a restore step) goes out. A run killed mid-restore then still leaves a trace;
+            # every other history event waits for the end of the run. A failure here is a warning.
+            _note(history, "write_restore_started")
         intent_started = True
         return True
 

@@ -87,6 +87,7 @@ from .errors import (
 )
 from .exit_codes import INTERRUPTED, NEGATIVE_ANSWER, NO_ANSWER, fatal_exit_code
 from .fetch import LOGIN_PAGE_ERROR, ParsedPageResult, fetch_parsed_page, is_page_not_found
+from .history import open_history
 from .mutations import (
     DANGEROUS_PAGES,
     build_mutation_plan,
@@ -2690,6 +2691,10 @@ def _run_autorestore(client: Any, command: Command) -> dict[str, Any] | None:
         if not json_mode:
             guarded_write(write)
 
+    # The event history (firmware changes, gateway reboots, restore lifecycle) is a by-product: it
+    # collects in memory during the run and is written once after it, and no failure of it is more
+    # than a stderr warning.
+    history = open_history(command.options.host)
     try:
         result = run_autorestore(
             login_with_fallback,
@@ -2706,9 +2711,12 @@ def _run_autorestore(client: Any, command: Command) -> dict[str, Any] | None:
             log=log,
             on_step=None if json_mode else guard.print_step,
             relogin=relogin_after_rejected_cache,
+            history=history,
             **_snapshot_meta(command),
         )
     finally:
+        if history is not None:
+            history.flush()
         # The session coordinator wraps the primary client. When the fallback code logged in, its
         # session is the live one: hand it to the primary client so the coordinator caches it (and
         # replaces the primary's dead cached session) instead of the next run logging in twice.

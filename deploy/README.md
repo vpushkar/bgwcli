@@ -145,6 +145,16 @@ A healthy run logs a single `no-reset: no differences` line. After a real reset 
 `factory reset detected: ...`, one `pass N/3: ...` line per pass, the step lines and finally
 `converged after pass N` followed by the closing diff.
 
+The journal of a user unit is often kept in memory only and is gone after a reboot. What must last is
+in the event history, one line per firmware change, gateway reboot and restore start or end (a healthy
+run adds nothing):
+
+```
+cat ~/.local/state/bgw/history/*.log
+```
+
+The line format and every event are in the reference's Automatic recovery section ("Event history").
+
 Exit codes: 0 no-reset / converged / router unreachable (the timer stays quiet while the gateway
 reboots), 1 not converged (the next tick retries; the unit declares it a success so systemd does
 not mark the unit failed), 2 a rejected access code with no usable fallback, a page the gateway

@@ -298,6 +298,68 @@ may be replaced); a record that exists but cannot be read (for example wrong per
 recovery state, so the run stops with exit 2 (`error`, `recovery checkpoint read failed: ...`) after the
 read-only diff. Failure to publish intent stops the command before any recovery write.
 
+**Event history.** `autorestore` keeps a durable, append-only record of what it saw, one line per event, in
+`$XDG_STATE_HOME/bgw/history/<router-hash>.log` (`~/.local/state/bgw/history/<router-hash>.log` when
+`XDG_STATE_HOME` is unset), with the last-seen values in `<router-hash>.state.json` beside it. The
+directory is owner-only (0700) and both files are 0600; `<router-hash>` is the same hash the recovery
+checkpoint uses. Read it with `cat ~/.local/state/bgw/history/*.log`, or `grep firmware-changed` /
+`grep gateway-rebooted` / `grep restore-` for one kind of event. Each line is a UTC timestamp (the
+clock of the host running the watchdog), an event name and `key=value` fields:
+
+```
+2026-12-04T18:43:32Z history-started firmware=6.34.7 boot=2026-12-03T02:18:20
+2026-12-09T09:13:41Z firmware-changed old=6.34.7 new=6.40.4
+2026-12-09T09:13:41Z gateway-rebooted boot=2026-12-09T01:02:10 previous=2026-12-03T02:18:20 uptime=691
+2026-12-20T03:28:07Z restore-started services=2/2 forwards=2/2 reservations=2/2 forms=1/2
+2026-12-20T03:31:55Z restore-converged pass=2
+2026-12-21T07:58:12Z restore-not-converged status=not-converged passes=3
+2026-12-21T08:28:40Z restore-dropped cause=idle-runs runs=3
+```
+
+| Event | Written | Fields |
+| --- | --- | --- |
+| `history-started` | the first run that reads System Information with no history yet; no firmware or reboot event on that run | `firmware`, `boot` (`unknown` when not readable) |
+| `firmware-changed` | once, on the first run that reads a Software Version other than the last one recorded | `old`, `new` |
+| `gateway-rebooted` | once, when the gateway's boot time moved later by more than 5 minutes | `boot`, `previous` (gateway local time), `uptime` (seconds at the time of the read) |
+| `restore-started` | a committed run detected a factory reset and starts a new recovery; on disk before the first change is sent | per section, `missing/dumped` counts at detection |
+| `restore-converged` | a committed run ended `converged` | `pass`: the pass that converged (`0`: an unfinished recovery was found already converged, no pass ran) |
+| `restore-not-converged` | a committed run that detected a reset or resumed a recovery ended any other way | `status` (`not-converged`, `error`, `router-unreachable`), `passes` |
+| `restore-dropped` | a committed run dropped the recovery (the `recovery dropped: ...` warning) | `cause=idle-runs runs=N`, or `cause=age hours=N` |
+
+The firmware version and the boot time come from the System Information page the run already reads as
+dump metadata: no request is added, and a run whose `--include` selection does not read that page
+records restore events only. The boot time is the gateway's own "Current Date/Time" minus its "Time
+Since Last Reboot" (`days:hours:minutes:seconds`), so it does not depend on the watchdog host's clock;
+when either value is missing or in another format the reboot check is skipped for that run. A boot
+time that moves earlier is ignored. Because the gateway shows local time without a zone, a clock that
+steps forward by more than 5 minutes without a reboot (a daylight-saving change, a late time sync)
+reads as one `gateway-rebooted` line: its `uptime` field then shows a long uptime instead of a few
+minutes. Dry runs record firmware changes and reboots but never a `restore-` event.
+
+A run in which nothing changed (same firmware, same boot time, no reset) writes nothing: the state
+file is read and left alone, which matters on an SD card. A recovery that cannot progress ends every
+timer run the same way, so a run whose restore events equal those of the previous unfinished run is
+not written again; the next different outcome is.
+
+When lines are written: `restore-started` is appended and synchronized before the first change of a
+new recovery is sent to the gateway (a Clear or a restore step), at the point where the recovery
+checkpoint above is published, so a run killed mid-restore (the unit's start timeout, a power cut)
+still leaves its start in the log. A resumed recovery writes no second `restore-started`. Every other
+event is collected in memory and written once, after the run has ended and before its result is
+printed; a killed run leaves none of those. Lines are therefore appended in the order they were
+written, not strictly by timestamp: a `gateway-rebooted` or `firmware-changed` line seen by the same
+run follows its `restore-started` line although it is stamped a moment earlier. Two cases keep
+`restore-started` for the end of the run instead: a recovery none of whose steps can be sent (nothing
+is about to change), and a start equal to the one the previous unfinished run already recorded (it
+is then written only if the run ends differently). The history can never change a run:
+any failure to read or write it (permissions, a full disk, a symlink or a foreign file in its place)
+is one `warning: autorestore history not updated: ...` line on stderr, with the same output and exit
+code; a `restore-started` line that could not be written early does not hold the restore back and is
+tried again with the end-of-run lines. A corrupt state file is reported once and the history starts again with a new `history-started`
+line. Only firmware versions, times, counts and statuses are written: never an access code, a Wi-Fi
+password, a MAC address, a serial number, a device name or the gateway's address. The log is not
+rotated; it grows by a line per event (a few kilobytes a year).
+
 To intentionally abandon unfinished recovery, stop the timer and any active invocation, inspect the
 record's `origin` to identify the router, and remove that router's `.recovery.json` file. Subsequent
 runs use reset detection normally; a complete reset or `--on-any-diff` can still start a new recovery.

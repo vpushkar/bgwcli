@@ -337,6 +337,11 @@ as the CLI (point its `EnvironmentFile=` at `%h/.config/bgw/config`), and `BGW_A
 `BGW_AUTORESTORE_WAIT` and `BGW_AUTORESTORE_ON_ANY_DIFF` in that file set the timer's defaults. Reset detection, the pass and run limits, the recovery
 checkpoint and every status and exit code: [reference, Automatic recovery](docs/REFERENCE.md#automatic-recovery-autorestore).
 
+The watchdog also keeps a small event history that survives reboots: one line each time the gateway's
+firmware changes, the gateway reboots, or a restore starts and ends. Read it with
+`cat ~/.local/state/bgw/history/*.log`; a run in which nothing changed writes nothing
+([reference, Event history](docs/REFERENCE.md#automatic-recovery-autorestore)).
+
 ## Router command tree
 
 Every router tab is a command. All accept `--json`; `--forms` adds the page's form controls to the terminal view.
