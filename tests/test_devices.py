@@ -462,3 +462,18 @@ def test_ipalloc_fallback_table_with_rows_is_read():
     result = fetch_device_list(_hanging_devices(body), include_offline=True, parse_devices=lambda html: [])
     assert result.unread is False
     assert [d.name for d in result.devices] == ["laptop"]
+
+
+def test_ipalloc_fallback_page_with_no_clients_is_a_real_empty_answer():
+    # fw 6.40.4 with no clients at all shows only "There are no DHCP clients and no IP Allocated clients".
+    from integration_html import gateway_empty_page
+
+    result = fetch_device_list(
+        _hanging_devices(gateway_empty_page("ipalloc")), include_offline=True, parse_devices=lambda html: []
+    )
+    assert result.fallback is True and result.devices == [] and result.unread is False
+    other = fetch_device_list(
+        _hanging_devices(gateway_empty_page("ipalloc", marker_page="services")),
+        include_offline=True, parse_devices=lambda html: [],
+    )
+    assert other.unread is True

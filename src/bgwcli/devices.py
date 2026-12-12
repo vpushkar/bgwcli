@@ -24,6 +24,7 @@ from ipaddress import ip_address
 from typing import Any
 
 from .errors import RouterAuthError, is_page_level_auth_error
+from .snapshot import shows_empty_table_marker
 from .types import Device
 
 _IP_NAME_SEPARATOR = re.compile(r"\s+/(?:\s+|$)")
@@ -80,7 +81,8 @@ def fetch_device_list(
         reason = "ipalloc: the page was cut by the parser's bounds; its device table is not complete"
         return DeviceListResult(fallback=True, devices=[], error=message, fallback_error=reason)
     body = recorder.body
-    if fallback is not None and fallback.ok and body is not None and not has_ip_allocation_header(body):
+    if (fallback is not None and fallback.ok and body is not None and not has_ip_allocation_header(body)
+            and not shows_empty_table_marker("ipalloc", body)):
         reason = "ipalloc: the response has no IP Allocation table (IPv4 Address / Name, MAC Address)"
         return DeviceListResult(fallback=True, devices=[], error=message, fallback_error=reason)
     if fallback is None or not fallback.ok or fallback.parsed is None:

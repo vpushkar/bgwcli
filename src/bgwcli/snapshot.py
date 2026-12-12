@@ -173,11 +173,12 @@ _TABLE_SECTION_LABELS: Mapping[str, str] = {
 # its header row: a single cell spanning the table that carries this sentence, followed by the entry
 # form. That one-cell table is the section's legitimate empty state. The sentence is matched per
 # section, normalized like a header: another section's sentence, or a reworded one, is not this table.
-# The IP Allocation table lists every client, so it was never observed empty (fw 6.35.8) and has no
-# marker; an ipalloc page without its header row stays a failed read.
+# The IP Allocation table lists every client; with none at all (fw 6.40.4 in IP Passthrough, reported
+# 2026-12-12) it shows "There are no DHCP clients and no IP Allocated clients" instead.
 _EMPTY_TABLE_MARKERS: Mapping[str, tuple[str, ...]] = {
     "services": ("nocustomserviceentrieshavebeendefined",),
     "apphosting": ("noapplicationhostingentrieshavebeendefined",),
+    "ipalloc": ("therearenodhcpclientsandnoipallocatedclients",),
 }
 
 

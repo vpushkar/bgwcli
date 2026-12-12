@@ -36,7 +36,7 @@ def test_page_without_the_table_is_reported(page):
     assert missing_table_structure(page, None, None) is not None
 
 
-@pytest.mark.parametrize("page", ["apphosting", "services"])
+@pytest.mark.parametrize("page", ["apphosting", "services", "ipalloc"])
 def test_the_gateways_empty_marker_is_a_legitimate_empty_section(page):
     # Live fw 6.35.8 renders no header row on an empty page: one spanning cell with the
     # "No ... entries have been defined" sentence. Nothing else on the page names the columns.
@@ -62,7 +62,7 @@ def test_the_entry_forms_service_name_label_is_not_the_services_table():
     assert missing_table_structure("services", parse_page("services", body), body) is not None
 
 
-@pytest.mark.parametrize("page", ["apphosting", "services"])
+@pytest.mark.parametrize("page", ["apphosting", "services", "ipalloc"])
 def test_a_marker_table_that_also_carries_rows_is_not_the_empty_table(page):
     # The marker is the whole table: a table whose first row is the sentence but which carries data rows
     # below is not the gateway's empty rendering, and reading it as empty would hide those rows.
@@ -71,8 +71,8 @@ def test_a_marker_table_that_also_carries_rows_is_not_the_empty_table(page):
     assert missing_table_structure(page, parse_page(page, body), body) is not None
 
 
-def test_the_ip_allocation_table_has_no_empty_marker():
-    # ipalloc was never observed empty and has no marker: a one-cell table with another section's
+def test_another_sections_marker_is_not_the_ip_allocation_table():
+    # ipalloc's own empty sentence is its empty table; a one-cell table with another section's
     # sentence, and no IP Allocation header, stays a failed read.
     body = gateway_empty_page("apphosting").replace("apphosting.ha", "ipalloc.ha")
     assert missing_table_structure("ipalloc", parse_page("ipalloc", body), body) is not None
@@ -183,3 +183,20 @@ def test_restore_prune_never_reads_a_missing_live_table_as_empty(tmp_env, clock,
     assert code == 2 and out["ok"] is False
     assert [f["page"] for f in out["failures"]] == ["services"]
     assert posts == []
+
+
+def test_dump_reads_an_ip_allocation_page_with_no_clients_as_no_reservations(tmp_env, clock, monkeypatch, capsys):
+    # fw 6.40.4 in IP Passthrough with no LAN clients shows only "There are no DHCP clients and no IP
+    # Allocated clients" (reported 2026-12-12): dump failed on it as a missing table.
+    path = Path(tmp_env) / "dump.json"
+
+    def handler(request, _n):
+        page = _page_of(request)
+        if page in ("services", "apphosting", "ipalloc"):
+            return html(gateway_empty_page(page))
+        return html(form(page, "old"))
+
+    code, out, _wire = _invoke(monkeypatch, capsys, ["dump", "--out", str(path)], handler)
+    assert code == 0, out
+    written = json.loads(path.read_text())
+    assert written["reservations"] == [] and written["tables"]["ipalloc"] == []

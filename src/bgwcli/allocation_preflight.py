@@ -12,7 +12,7 @@ from .devices import devices_from_ip_allocation_rows
 from .errors import BgwError, RouterAuthError, RouterConnectionError, RouterSessionPoolFullError, UsageError
 from .parser import extract_tables, looks_like_login, parse_devices, parse_page
 from .restore import router_error_banner
-from .snapshot import MAC_PATTERN, SnapshotReservation
+from .snapshot import MAC_PATTERN, SnapshotReservation, shows_empty_table_marker
 from .types import Device, HttpResponse, ParsedPage, to_json_dict
 
 RESCAN_SETTLE_SECONDS = 60.0
@@ -209,6 +209,8 @@ def _parse_allocation_ownership(body: str) -> list[Device]:
     headers = {"IPv4 Address / Name", "MAC Address", "Status", "Allocation"}
     ownership_tables = [table for table in tables if table and headers <= set(table[0])]
     if not ownership_tables:
+        if shows_empty_table_marker("ipalloc", body):
+            return []
         raise UsageError("Cannot validate IP ownership: IP Allocation page has no recognizable table.")
     if any(len(row) < len(table[0]) for table in ownership_tables for row in table[1:] if row):
         raise UsageError("Cannot validate IP ownership: IP Allocation page contains an incomplete row.")

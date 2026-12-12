@@ -826,3 +826,13 @@ def test_rescan_timeout_keeps_pool_metadata_and_coordinator_cooldown(clock, tmp_
         with_router_session(client, options, work)
     assert len(router.gets) == before and len(router.posts) == 1
     assert json.loads(cooldown.read_text())["until"] == deadline
+
+
+def test_ip_allocation_page_with_no_clients_owns_no_address():
+    # fw 6.40.4 with no clients at all shows only its empty sentence (reported 2026-12-12): no holder,
+    # not an unrecognizable page.
+    from integration_html import gateway_empty_page
+
+    assert preflight._parse_allocation_ownership(gateway_empty_page("ipalloc")) == []
+    with pytest.raises(UsageError, match="no recognizable table"):
+        preflight._parse_allocation_ownership(gateway_empty_page("ipalloc", marker_page="services"))

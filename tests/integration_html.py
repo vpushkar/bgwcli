@@ -133,6 +133,9 @@ _EMPTY_MARKERS = {
                    "No Application Hosting entries have been defined"),
     "services": ("Custom Services", 2, "Table of existing custom services",
                  "No Custom Service entries have been defined"),
+    # fw 6.40.4 with no DHCP and no fixed clients (reported 2026-12-12, cell shape assumed like the others).
+    "ipalloc": ("IP Allocation", 5, "Table of Allocated IP addresses by MAC Address.",
+                "There are no DHCP clients and no IP Allocated clients"),
 }
 
 
@@ -144,6 +147,8 @@ def gateway_empty_page(page: str, marker_page: str | None = None) -> str:
         '<select name="service"><option value="*custom_ssh">*custom_ssh</option></select>'
         '<select name="device"><option value="aa:bb:cc:dd:ee:01">host-b</option></select>'
         if page == "apphosting" else
+        ''
+        if page == "ipalloc" else
         '<input id="name" type="text" name="Service" value="">'
         '<input name="extMinPort" value=""><input name="extMaxPort" value=""><input name="intStartPort" value="">'
         '<select name="protocol"><option value="both">TCP/UDP</option><option value="tcp">TCP</option>'
