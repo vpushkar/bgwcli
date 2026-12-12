@@ -574,6 +574,22 @@ Boolean variables take `1`, `true`, `yes`, `on` or `0`, `false`, `no`, `off` (an
 
 Timeouts, the session-wait and cache variables, and the session cache rules: [reference, Environment Variables](docs/REFERENCE.md#environment-variables).
 
+## Reporting a problem
+
+Gateway firmware changes what its pages look like, and a page bgwcli cannot read makes it stop rather
+than guess. When a command fails on a page, open an [issue](https://github.com/vpushkar/bgwcli/issues) with:
+
+- the command you ran and its full output (a page it could not read shows as `Page unavailable: <page>`);
+- `bgwcli --version` and your gateway's firmware (Software Version under `bgwcli device system-information`);
+- that page as the gateway served it (here for `ipalloc`):
+
+  ```sh
+  bgwcli page ipalloc --raw > ipalloc.html
+  ```
+
+`--raw` output is never redacted. Before you attach it, replace any Wi-Fi key, password or access code
+with `x`, and mask MAC addresses and device names if you prefer.
+
 ## Privacy note
 
 All MAC addresses, device labels and SSIDs in the test fixtures and in these examples are synthetic
